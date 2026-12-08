@@ -1,0 +1,15 @@
+{
+  "name": "dataform-docs",
+  "version": "0.1.0",
+  "description": "Publish YAML table docs from Dataform into a central BigQuery metadata table.",
+  "main": "index.js",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/martinroddam/dataform-docs.git"
+  },
+  "keywords": ["dataform", "bigquery", "data-documentation", "metadata"],
+  "license": "UNLICENSED",
+  "dependencies": {
+    "js-yaml": "4.1.0"
+  }
+}
