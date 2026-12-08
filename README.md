@@ -3,7 +3,7 @@
 Publish YAML table docs from Dataform into a central BigQuery metadata table.
 
 Put a sidecar `*.docs.js` file next to each `.sqlx`. Its YAML (summary, caveats,
-golden queries, lineage links, ...) is parsed at compile time and upserted into
+example queries, lineage links, ...) is parsed at compile time and upserted into
 `<defaultProject>.meta.table_docs` as part of a normal Dataform run.
 
 ## Install
@@ -13,7 +13,7 @@ In your Dataform project's `package.json`:
 ```json
 "dependencies": {
   "@dataform/core": "3.1.5",
-  "dataform-docs": "https://github.com/martinroddam/dataform-docs/archive/refs/tags/v0.1.0.tar.gz"
+  "dataform-docs": "https://github.com/martinroddam/dataform-docs/archive/refs/tags/v0.2.0.tar.gz"
 }
 ```
 
@@ -28,12 +28,13 @@ require("dataform-docs").register("dim_customer", `
 summary: One row per customer
 caveats:
   - Excludes test accounts
-golden_queries:
+example_queries:
   - name: live customers
-    sql: select count(*) from dim_customer where service_status = 'Live'
+    sql: select count(*) from {{table}} where service_status = 'Live'
 `, ["docs"]);
 ```
 
+- `{{table}}` in an `example_queries[].sql` is replaced with the documented table's fully qualified, backticked name (for example `` `my-project.marts.dim_customer` ``), resolved per environment. It saves escaping backticks in the template literal. Other tables in a query must still be written out (and their backticks escaped as `` \` ``).
 - First argument: the Dataform action name of the table. It must resolve, so a typo fails compile.
 - Last argument: tags for the docs operation. Use the same tags as the table if a tag run should refresh the docs too.
 

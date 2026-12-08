@@ -5,6 +5,9 @@
  * one Dataform operation that upserts a row into <defaultProject>.meta.table_docs
  * at run time, keyed by project_id / dataset_id / table_name.
  *
+ * In `example_queries[].sql`, `{{table}}` is replaced with the documented
+ * table's fully qualified, backticked name (project.dataset.table).
+ *
  * `operate` and `dataform` are Dataform globals: they are available when the
  * function is called from a definitions/ file.
  */
@@ -26,7 +29,20 @@ function register(table, yamlText, tags = []) {
 
   operate(`docs_${table}`, { hasOutput: false, tags }).queries((ctx) => {
     // Resolves to `project.dataset.table`, honouring schema/suffix overrides.
-    const [p, d, t] = ctx.resolve(table).replace(/`/g, "").split(".");
+    const resolved = ctx.resolve(table);
+    const [p, d, t] = resolved.replace(/`/g, "").split(".");
+
+    // Copy the docs and replace {{table}} in example queries with the
+    // fully qualified, backticked name of the documented table.
+    const docs = JSON.parse(JSON.stringify(parsed));
+    if (docs && Array.isArray(docs.example_queries)) {
+      docs.example_queries.forEach((q) => {
+        if (q && typeof q.sql === "string") {
+          q.sql = q.sql.split("{{table}}").join(resolved);
+        }
+      });
+    }
+
     return [
       `create schema if not exists \`${project()}.meta\``,
       `create table if not exists ${tbl()} (
@@ -35,7 +51,7 @@ function register(table, yamlText, tags = []) {
       `merge ${tbl()} t
        using (select '${esc(p)}' as project_id, '${esc(d)}' as dataset_id,
                      '${esc(t)}' as table_name,
-                     '${esc(JSON.stringify(parsed))}' as docs_json) s
+                     '${esc(JSON.stringify(docs))}' as docs_json) s
        on t.project_id = s.project_id and t.dataset_id = s.dataset_id
           and t.table_name = s.table_name
        when matched then update set docs_json = s.docs_json, updated_at = current_timestamp()
