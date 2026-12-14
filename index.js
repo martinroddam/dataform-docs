@@ -1,7 +1,7 @@
 /**
  * dataform-docs
  *
- * Publishes hand-written table docs to <defaultProject>.meta.table_docs as part
+ * Publishes hand-written table docs to <project>.<dataset>.table_docs as part
  * of a normal Dataform run. Each documented table gets one operation,
  * docs_<table>, that upserts a row keyed by project_id / dataset_id / table_name.
  *
@@ -13,6 +13,13 @@
  * In `example_queries[].sql`, `{{table}}` is replaced with the documented
  * table's fully qualified, backticked name (project.dataset.table).
  *
+ * Settings, as `vars` in workflow_settings.yaml (all optional):
+ *   dataform_docs_project         project for table_docs (default: defaultProject)
+ *   dataform_docs_dataset         dataset for table_docs (default: meta)
+ *   dataform_docs_create_dataset  "true" to create the dataset if missing
+ *                                 (default: false; needs bigquery.datasets.create,
+ *                                 so usually the dataset is made by Terraform)
+ *
  * `operate` and `dataform` are Dataform globals: they are available when these
  * functions are called from a definitions/ file.
  */
@@ -20,8 +27,11 @@ const yaml = require("js-yaml");
 const { validate } = require("./validate");
 
 const esc = (s) => String(s).replace(/\\/g, "\\\\").replace(/'/g, "\\'");
-const project = () => dataform.projectConfig.defaultDatabase; // = defaultProject
-const tbl = () => "`" + project() + ".meta.table_docs`";
+const vars = () => (dataform.projectConfig && dataform.projectConfig.vars) || {};
+const project = () => vars().dataform_docs_project || dataform.projectConfig.defaultDatabase;
+const dataset = () => vars().dataform_docs_dataset || "meta";
+const createDataset = () => String(vars().dataform_docs_create_dataset || "").toLowerCase() === "true";
+const tbl = () => "`" + project() + "." + dataset() + ".table_docs`";
 
 // Dataform parses a required .yaml file with js-yaml's default schema, which
 // turns `2027-06-01` into a Date; JSON then makes it "2027-06-01T00:00:00.000Z".
@@ -116,7 +126,9 @@ function register(table, docs, tags) {
     }
 
     return [
-      `create schema if not exists \`${project()}.meta\``,
+      // Creating a dataset needs bigquery.datasets.create on the project, which
+      // the Dataform service account often lacks: off unless asked for.
+      ...(createDataset() ? [`create schema if not exists \`${project()}.${dataset()}\``] : []),
       `create table if not exists ${tbl()} (
          project_id string, dataset_id string, table_name string,
          docs_json string, updated_at timestamp)`,

@@ -151,7 +151,7 @@ Relation to ODCS: ODCS models retention as an SLA property with `value`, `unit` 
 - `assertions[].parentAction`
 - the docs themselves, if `register()` sets the operation `description` to the docs JSON (verified to appear as `operations[].actionDescriptor.description`)
 
-Layer 3 reads upstream labels from `INFORMATION_SCHEMA.TABLE_OPTIONS` and upstream docs from `<upstream project>.meta.table_docs`. That needs a CI service account with metadata read on upstream projects, via workload identity federation. Keep the BigQuery client out of the package's `dependencies`, because Dataform installs every dependency in the workspace. Use the `bq` CLI in the action or a separate dev dependency.
+Layer 3 reads upstream labels from `INFORMATION_SCHEMA.TABLE_OPTIONS` and upstream docs from each upstream repo's `table_docs` (by default `<defaultProject>.meta.table_docs`; the location is set by the `dataform_docs_*` vars). That needs a CI service account with metadata read on upstream projects, via workload identity federation. Keep the BigQuery client out of the package's `dependencies`, because Dataform installs every dependency in the workspace. Use the `bq` CLI in the action or a separate dev dependency.
 
 Severity: **error** blocks merge. **warning** is a PR comment. A PR label `docs-check-override` turns errors into warnings for urgent fixes, and the reason goes in the PR description.
 

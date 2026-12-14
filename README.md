@@ -5,7 +5,7 @@ Publish YAML table docs from Dataform into a central BigQuery metadata table.
 Put a `<table>.docs.yaml` file next to each `.sqlx` and register a folder's
 tables in one `_docs.js`. The YAML (documentation, retention, example queries,
 links, ...) is validated at compile time and upserted into
-`<defaultProject>.meta.table_docs` as part of a normal Dataform run. The schema
+`<defaultProject>.meta.table_docs` (configurable) as part of a normal Dataform run. The schema
 is in [docs/schema.md](docs/schema.md) and [docs.schema.json](docs.schema.json).
 
 ## Install
@@ -15,7 +15,7 @@ In your Dataform project's `package.json`:
 ```json
 "dependencies": {
   "@dataform/core": "3.1.5",
-  "dataform-docs": "https://github.com/martinroddam/dataform-docs/archive/refs/tags/v0.3.1.tar.gz"
+  "dataform-docs": "https://github.com/martinroddam/dataform-docs/archive/refs/tags/v0.4.0.tar.gz"
 }
 ```
 
@@ -76,7 +76,7 @@ documentation: One row per customer.
 }
 ```
 
-That needs `npm install` run locally. Alternatively point at the tagged file on GitHub, for example `https://raw.githubusercontent.com/martinroddam/dataform-docs/v0.3.1/docs.schema.json` (needs the repo to be readable without auth).
+That needs `npm install` run locally. Alternatively point at the tagged file on GitHub, for example `https://raw.githubusercontent.com/martinroddam/dataform-docs/v0.4.0/docs.schema.json` (needs the repo to be readable without auth).
 
 The Dataform web editor does not use the schema; there, errors show at compile.
 
@@ -95,9 +95,64 @@ The validator in `validate.js` covers only the JSON Schema keywords `docs.schema
 
 The parsed docs are also set as the docs operation's `description`, so CI checks can read them from `dataform compile --json` at `operations[].actionDescriptor.description`.
 
+## Settings
+
+Optional `vars` in `workflow_settings.yaml`:
+
+```yaml
+vars:
+  dataform_docs_project: my-gcp-project        # default: defaultProject
+  dataform_docs_dataset: meta               # default: meta
+  dataform_docs_create_dataset: "false"     # default: false
+```
+
+Vars can be overridden per release configuration, so dev and prod can write to different places.
+
+By default the package does **not** create the dataset. `create schema` needs `bigquery.datasets.create` on the whole project, which the Dataform service account often does not have, and the run fails with `Access Denied ... bigquery.datasets.create`. Create the dataset once, for example with Terraform, or set `dataform_docs_create_dataset: "true"` if the service account is allowed to create datasets.
+
+Each docs operation still runs `create table if not exists`, so the service account needs to be able to create and write tables in the dataset (`roles/bigquery.dataEditor` on the dataset is enough).
+
+## Terraform
+
+One dataset per project the docs are published to, in the same location as `defaultLocation`, plus write access for the service account Dataform runs as (the default Dataform service agent, or the custom service account set on your release and workflow configurations):
+
+```hcl
+resource "google_bigquery_dataset" "meta" {
+  project     = "my-gcp-project"
+  dataset_id  = "meta"
+  location    = "EU"
+  description = "Table docs published by dataform-docs"
+}
+
+resource "google_bigquery_dataset_iam_member" "dataform_docs_writer" {
+  project    = google_bigquery_dataset.meta.project
+  dataset_id = google_bigquery_dataset.meta.dataset_id
+  role       = "roles/bigquery.dataEditor"
+  member     = "serviceAccount:<dataform-service-account-email>"
+}
+```
+
+Optionally let Terraform own the table too. The docs operation's `create table if not exists` then does nothing. Keep the schema in step with the package:
+
+```hcl
+resource "google_bigquery_table" "table_docs" {
+  project             = google_bigquery_dataset.meta.project
+  dataset_id          = google_bigquery_dataset.meta.dataset_id
+  table_id            = "table_docs"
+  deletion_protection = true
+  schema = jsonencode([
+    { name = "project_id", type = "STRING" },
+    { name = "dataset_id", type = "STRING" },
+    { name = "table_name", type = "STRING" },
+    { name = "docs_json",  type = "STRING" },
+    { name = "updated_at", type = "TIMESTAMP" },
+  ])
+}
+```
+
 ## Output
 
-`<defaultProject>.meta.table_docs`:
+`<project>.<dataset>.table_docs`, by default `<defaultProject>.meta.table_docs`:
 
 | column | type | note |
 | --- | --- | --- |
@@ -121,8 +176,7 @@ join `my-project.region-eu.INFORMATION_SCHEMA.TABLES` t
 ## Notes
 
 - Dataform's compile sandbox cannot read files, but it can `require` a `.yaml` file by its path from the repo root (it exposes the parsed content as `asJson`). That is why each folder needs a `_docs.js` listing its tables: the package cannot find the files by itself.
-- Each docs operation creates the schema and table if missing, so tag-only runs work on a fresh project.
-- The `meta` dataset name is fixed for now.
+- Each docs operation creates the table if missing (and the dataset, if `dataform_docs_create_dataset` is `"true"`), so tag-only runs work once the dataset exists.
 - Rows for deleted tables are not removed.
 - Many sidecars merging into one table in a single run may queue on BigQuery DML.
 - Existing tables created with an older schema need dropping or altering; `create table if not exists` will not add columns.
