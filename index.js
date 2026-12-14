@@ -131,11 +131,11 @@ function register(table, docs, tags) {
       ...(createDataset() ? [`create schema if not exists \`${project()}.${dataset()}\``] : []),
       `create table if not exists ${tbl()} (
          project_id string, dataset_id string, table_name string,
-         docs_json string, updated_at timestamp)`,
+         docs_json json, updated_at timestamp)`,
       `merge ${tbl()} t
        using (select '${esc(p)}' as project_id, '${esc(d)}' as dataset_id,
                      '${esc(t)}' as table_name,
-                     '${esc(JSON.stringify(out))}' as docs_json) s
+                     parse_json('${esc(JSON.stringify(out))}') as docs_json) s
        on t.project_id = s.project_id and t.dataset_id = s.dataset_id
           and t.table_name = s.table_name
        when matched then update set docs_json = s.docs_json, updated_at = current_timestamp()

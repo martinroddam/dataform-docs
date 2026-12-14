@@ -15,7 +15,7 @@ In your Dataform project's `package.json`:
 ```json
 "dependencies": {
   "@dataform/core": "3.1.5",
-  "dataform-docs": "https://github.com/martinroddam/dataform-docs/archive/refs/tags/v0.4.0.tar.gz"
+  "dataform-docs": "https://github.com/martinroddam/dataform-docs/archive/refs/tags/v0.5.0.tar.gz"
 }
 ```
 
@@ -76,7 +76,7 @@ documentation: One row per customer.
 }
 ```
 
-That needs `npm install` run locally. Alternatively point at the tagged file on GitHub, for example `https://raw.githubusercontent.com/martinroddam/dataform-docs/v0.4.0/docs.schema.json` (needs the repo to be readable without auth).
+That needs `npm install` run locally. Alternatively point at the tagged file on GitHub, for example `https://raw.githubusercontent.com/martinroddam/dataform-docs/v0.5.0/docs.schema.json` (needs the repo to be readable without auth).
 
 The Dataform web editor does not use the schema; there, errors show at compile.
 
@@ -144,7 +144,7 @@ resource "google_bigquery_table" "table_docs" {
     { name = "project_id", type = "STRING" },
     { name = "dataset_id", type = "STRING" },
     { name = "table_name", type = "STRING" },
-    { name = "docs_json",  type = "STRING" },
+    { name = "docs_json",  type = "JSON" },
     { name = "updated_at", type = "TIMESTAMP" },
   ])
 }
@@ -159,7 +159,7 @@ resource "google_bigquery_table" "table_docs" {
 | `project_id` | STRING | resolved project of the documented table |
 | `dataset_id` | STRING | resolved dataset (honours schema overrides and suffixes) |
 | `table_name` | STRING | resolved table name |
-| `docs_json` | STRING | the parsed YAML as JSON, with `{{table}}` resolved |
+| `docs_json` | JSON | the docs, with `{{table}}` resolved |
 | `updated_at` | TIMESTAMP | last upsert |
 
 Join to `INFORMATION_SCHEMA`:
@@ -172,6 +172,42 @@ join `my-project.region-eu.INFORMATION_SCHEMA.TABLES` t
  and t.table_schema  = d.dataset_id
  and t.table_name    = d.table_name
 ```
+
+Read fields with dot notation. `lax_string` turns a JSON value into a STRING (NULL if missing):
+
+```sql
+select
+  d.project_id, d.dataset_id, d.table_name,
+  lax_string(d.docs_json.documentation)        as documentation,
+  lax_string(d.docs_json.deprecation.sunset)   as sunset,
+  lax_int64(d.docs_json.retention.period_days) as retention_days
+from `my-project.meta.table_docs` d
+```
+
+One row per example query:
+
+```sql
+select
+  d.table_name,
+  lax_string(q.name) as query_name,
+  lax_string(q.sql)  as query_sql
+from `my-project.meta.table_docs` d,
+  unnest(json_query_array(d.docs_json.example_queries)) q
+```
+
+JSON values cannot be grouped, sorted or compared directly: extract a scalar first.
+
+### Upgrading from 0.4.x or earlier
+
+`docs_json` was STRING before 0.5.0. `create table if not exists` does not change an existing table, so the next run fails on a type mismatch until the table is migrated. Either drop the table and let the next run recreate it, or convert it in place:
+
+```sql
+create or replace table `my-project.meta.table_docs` as
+select * replace (parse_json(docs_json) as docs_json)
+from `my-project.meta.table_docs`
+```
+
+If Terraform owns the table, change the column type there instead.
 
 ## Notes
 
