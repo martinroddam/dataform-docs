@@ -1,42 +1,114 @@
 /**
  * dataform-docs
  *
- * register(table, yamlText, tags) parses YAML docs at compile time and creates
- * one Dataform operation that upserts a row into <defaultProject>.meta.table_docs
- * at run time, keyed by project_id / dataset_id / table_name.
+ * Publishes hand-written table docs to <defaultProject>.meta.table_docs as part
+ * of a normal Dataform run. Each documented table gets one operation,
+ * docs_<table>, that upserts a row keyed by project_id / dataset_id / table_name.
+ *
+ * Usual layout: a <table>.docs.yaml beside each <table>.sqlx, and one _docs.js
+ * per folder:
+ *
+ *   require("dataform-docs").registerAll(require, ["dim_customer", "dim_product"]);
  *
  * In `example_queries[].sql`, `{{table}}` is replaced with the documented
  * table's fully qualified, backticked name (project.dataset.table).
  *
- * `operate` and `dataform` are Dataform globals: they are available when the
- * function is called from a definitions/ file.
+ * `operate` and `dataform` are Dataform globals: they are available when these
+ * functions are called from a definitions/ file.
  */
 const yaml = require("js-yaml");
+const { validate } = require("./validate");
 
 const esc = (s) => String(s).replace(/\\/g, "\\\\").replace(/'/g, "\\'");
 const project = () => dataform.projectConfig.defaultDatabase; // = defaultProject
 const tbl = () => "`" + project() + ".meta.table_docs`";
 
-/**
- * @param {string} table     Dataform action name of the documented table.
- * @param {string} yamlText  YAML docs for the table.
- * @param {string[]} tags    Tags for the docs operation (match the table's tags
- *                           so a tag run refreshes both).
- * @returns {object}         The parsed YAML.
- */
-function register(table, yamlText, tags = []) {
-  const parsed = yaml.load(yamlText);
+// Dataform parses a required .yaml file with js-yaml's default schema, which
+// turns `2027-06-01` into a Date; JSON then makes it "2027-06-01T00:00:00.000Z".
+// Turn those back into plain dates.
+const MIDNIGHT = /^(\d{4}-\d{2}-\d{2})T00:00:00\.000Z$/;
+function normaliseDates(v) {
+  if (typeof v === "string") {
+    const m = MIDNIGHT.exec(v);
+    return m ? m[1] : v;
+  }
+  if (Array.isArray(v)) return v.map(normaliseDates);
+  if (v !== null && typeof v === "object") {
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, normaliseDates(x)]));
+  }
+  return v;
+}
 
-  operate(`docs_${table}`, { hasOutput: false, tags }).queries((ctx) => {
+// Tags of the documented table, read from Dataform's session. This uses
+// Dataform internals (session.actions, action.proto), not public API.
+function tableTags(table, dataset) {
+  const actions = typeof dataform !== "undefined" && dataform.actions;
+  if (!Array.isArray(actions)) {
+    throw new Error(`dataform-docs: cannot read the tags of "${table}" from this Dataform version; pass tags explicitly`);
+  }
+  const name = table.split(".").pop();
+  let found = actions.filter((a) => a && a.proto && a.proto.target && a.proto.target.name === name);
+  if (found.length > 1) found = found.filter((a) => a.proto.target.schema === dataset);
+  if (found.length !== 1) {
+    throw new Error(`dataform-docs: found ${found.length} actions named "${name}" when reading tags; pass tags explicitly`);
+  }
+  return found[0].proto.tags || [];
+}
+
+/**
+ * Document one table.
+ *
+ * @param {string} table          Dataform action name of the documented table.
+ * @param {string|object} docs    YAML text, or an already-parsed object such as
+ *                                require("./x.docs.yaml").asJson.
+ * @param {string[]} [tags]       Tags for the docs operation. Omit to copy the
+ *                                table's own tags, so a tag run refreshes both.
+ * @returns {object}              The validated docs.
+ */
+function register(table, docs, tags) {
+  let parsed;
+  if (typeof docs === "string") {
+    // CORE_SCHEMA keeps dates such as `sunset: 2027-06-01` as strings.
+    try {
+      parsed = yaml.load(docs, { schema: yaml.CORE_SCHEMA });
+    } catch (e) {
+      throw new Error(`dataform-docs: invalid YAML for "${table}": ${e.message}`);
+    }
+  } else {
+    parsed = normaliseDates(docs);
+  }
+
+  const errors = validate(parsed);
+  if (errors.length) {
+    throw new Error(`dataform-docs: invalid docs for "${table}":\n  - ${errors.join("\n  - ")}`);
+  }
+
+  // The docs JSON goes in the operation description so CI checks can read it
+  // from `dataform compile --json` (operations[].actionDescriptor.description).
+  const op = operate(`docs_${table}`, {
+    hasOutput: false,
+    tags: tags || [],
+    description: JSON.stringify(parsed),
+  });
+
+  op.queries((ctx) => {
     // Resolves to `project.dataset.table`, honouring schema/suffix overrides.
     const resolved = ctx.resolve(table);
     const [p, d, t] = resolved.replace(/`/g, "").split(".");
 
+    // Runs once every file has loaded, so the table's action exists by now.
+    if (tags === undefined) {
+      if (!op.proto) {
+        throw new Error(`dataform-docs: cannot set tags for "docs_${table}" in this Dataform version; pass tags explicitly`);
+      }
+      op.proto.tags = tableTags(table, d);
+    }
+
     // Copy the docs and replace {{table}} in example queries with the
     // fully qualified, backticked name of the documented table.
-    const docs = JSON.parse(JSON.stringify(parsed));
-    if (docs && Array.isArray(docs.example_queries)) {
-      docs.example_queries.forEach((q) => {
+    const out = JSON.parse(JSON.stringify(parsed));
+    if (Array.isArray(out.example_queries)) {
+      out.example_queries.forEach((q) => {
         if (q && typeof q.sql === "string") {
           q.sql = q.sql.split("{{table}}").join(resolved);
         }
@@ -51,7 +123,7 @@ function register(table, yamlText, tags = []) {
       `merge ${tbl()} t
        using (select '${esc(p)}' as project_id, '${esc(d)}' as dataset_id,
                      '${esc(t)}' as table_name,
-                     '${esc(JSON.stringify(docs))}' as docs_json) s
+                     '${esc(JSON.stringify(out))}' as docs_json) s
        on t.project_id = s.project_id and t.dataset_id = s.dataset_id
           and t.table_name = s.table_name
        when matched then update set docs_json = s.docs_json, updated_at = current_timestamp()
@@ -63,4 +135,32 @@ function register(table, yamlText, tags = []) {
   return parsed;
 }
 
-module.exports = { register };
+/**
+ * Document several tables in one folder. Each name loads ./<name>.docs.yaml
+ * relative to the calling file.
+ *
+ * @param {Function} req      The calling file's `require`, so relative paths
+ *                            resolve from that file's folder.
+ * @param {string[]} names    Dataform action names of the documented tables.
+ * @param {string[]} [tags]   Optional tags for every docs operation. Omit to
+ *                            copy each table's own tags.
+ */
+function registerAll(req, names, tags) {
+  if (typeof req !== "function") {
+    throw new Error('dataform-docs: registerAll needs the calling file\'s require: registerAll(require, ["table"])');
+  }
+  if (!Array.isArray(names)) {
+    throw new Error("dataform-docs: registerAll needs a list of table names");
+  }
+  names.forEach((name) => {
+    let docs;
+    try {
+      docs = req(`./${name}.docs.yaml`).asJson;
+    } catch (e) {
+      throw new Error(`dataform-docs: cannot load ./${name}.docs.yaml for "${name}": ${e.message}`);
+    }
+    register(name, docs, tags);
+  });
+}
+
+module.exports = { register, registerAll };

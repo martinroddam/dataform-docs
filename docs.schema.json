@@ -1,0 +1,108 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/martinroddam/dataform-docs/docs.schema.json",
+  "title": "dataform-docs sidecar",
+  "description": "Hand-curated docs for one Dataform table. See docs/schema.md.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "documentation"],
+  "properties": {
+    "schema_version": {
+      "description": "Sidecar schema version.",
+      "enum": [1]
+    },
+    "documentation": {
+      "description": "Markdown. Why the table exists, who uses it, intended and unintended use, permanent caveats.",
+      "type": "string",
+      "minLength": 1,
+      "errorMessage": "must be a non-empty string"
+    },
+    "sla": {
+      "description": "Contract-style terms that do not fit a label.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["detail"],
+      "properties": {
+        "detail": { "type": "string", "minLength": 1, "errorMessage": "must be a non-empty string" }
+      }
+    },
+    "retention": {
+      "description": "Retention policy and how it is enforced.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["period_days", "action", "enforced_by"],
+      "properties": {
+        "period_days": { "type": "integer", "minimum": 1, "errorMessage": "must be a positive integer" },
+        "element": { "description": "Column the period is measured from (ODCS `element`).", "type": "string", "minLength": 1 },
+        "action": { "enum": ["delete", "anonymise"] },
+        "anonymise_columns": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 },
+          "errorMessage": "must be a non-empty list of column names"
+        },
+        "enforced_by": { "enum": ["partition_expiration", "table_expiration", "operation", "none"] },
+        "operation": { "description": "Dataform action that enforces retention.", "type": "string", "minLength": 1 },
+        "reason": { "description": "Policy or legal basis.", "type": "string", "minLength": 1 }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "action": { "const": "anonymise" } }, "required": ["action"] },
+          "then": { "required": ["anonymise_columns"] },
+          "else": { "properties": { "anonymise_columns": { "not": {}, "errorMessage": "only allowed when action is anonymise" } } }
+        },
+        {
+          "if": { "properties": { "enforced_by": { "const": "operation" } }, "required": ["enforced_by"] },
+          "then": { "required": ["operation"] },
+          "else": { "properties": { "operation": { "not": {}, "errorMessage": "only allowed when enforced_by is operation" } } }
+        }
+      ]
+    },
+    "links": {
+      "description": "External docs, runbooks, dashboards, contracts.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^https://\\S+$",
+        "errorMessage": "must be an https:// URL"
+      }
+    },
+    "example_queries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "sql"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "description": { "type": "string", "minLength": 1 },
+          "sql": {
+            "description": "{{table}} is replaced with the documented table's fully qualified name.",
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "deprecation": {
+      "description": "Required when, and only when, the status label is deprecated.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["replaced_by", "sunset"],
+      "properties": {
+        "replaced_by": { "type": "string", "minLength": 1 },
+        "sunset": {
+          "type": "string",
+          "format": "date",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "errorMessage": "must be a date as YYYY-MM-DD"
+        },
+        "reason": { "type": "string", "minLength": 1 }
+      }
+    },
+    "custom": {
+      "description": "Anything without a home.",
+      "type": "object"
+    }
+  }
+}

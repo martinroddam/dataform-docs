@@ -2,9 +2,11 @@
 
 Publish YAML table docs from Dataform into a central BigQuery metadata table.
 
-Put a sidecar `*.docs.js` file next to each `.sqlx`. Its YAML (summary, caveats,
-example queries, lineage links, ...) is parsed at compile time and upserted into
-`<defaultProject>.meta.table_docs` as part of a normal Dataform run.
+Put a `<table>.docs.yaml` file next to each `.sqlx` and register a folder's
+tables in one `_docs.js`. The YAML (documentation, retention, example queries,
+links, ...) is validated at compile time and upserted into
+`<defaultProject>.meta.table_docs` as part of a normal Dataform run. The schema
+is in [docs/schema.md](docs/schema.md) and [docs.schema.json](docs.schema.json).
 
 ## Install
 
@@ -13,7 +15,7 @@ In your Dataform project's `package.json`:
 ```json
 "dependencies": {
   "@dataform/core": "3.1.5",
-  "dataform-docs": "https://github.com/martinroddam/dataform-docs/archive/refs/tags/v0.2.0.tar.gz"
+  "dataform-docs": "https://github.com/martinroddam/dataform-docs/archive/refs/tags/v0.3.0.tar.gz"
 }
 ```
 
@@ -21,22 +23,77 @@ Then install packages (`dataform install`, or the Install packages button in the
 
 ## Use
 
-`definitions/marts/dim_customer.docs.js` (beside `dim_customer.sqlx`):
+```
+definitions/marts/
+  dim_customer.sqlx
+  dim_customer.docs.yaml
+  dim_product.sqlx
+  dim_product.docs.yaml
+  _docs.js
+```
 
-```js
-require("dataform-docs").register("dim_customer", `
-summary: One row per customer
-caveats:
-  - Excludes test accounts
+`dim_customer.docs.yaml`:
+
+```yaml
+schema_version: 1
+documentation: |
+  One row per customer. Excludes test accounts.
 example_queries:
   - name: live customers
     sql: select count(*) from {{table}} where service_status = 'Live'
-`, ["docs"]);
 ```
 
-- `{{table}}` in an `example_queries[].sql` is replaced with the documented table's fully qualified, backticked name (for example `` `my-project.marts.dim_customer` ``), resolved per environment. It saves escaping backticks in the template literal. Other tables in a query must still be written out (and their backticks escaped as `` \` ``).
-- First argument: the Dataform action name of the table. It must resolve, so a typo fails compile.
-- Last argument: tags for the docs operation. Use the same tags as the table if a tag run should refresh the docs too.
+`_docs.js`, one per folder:
+
+```js
+require("dataform-docs").registerAll(require, ["dim_customer", "dim_product"]);
+```
+
+- Each name is a Dataform action name and loads `./<name>.docs.yaml` from the same folder. Pass `require` as the first argument so the path resolves from that folder.
+- Adding a table: write its `.docs.yaml` and add its name to the folder's list. A listed name with no YAML file, or whose table does not exist, fails compile. A YAML file nobody lists is ignored, so a planned CI check flags unregistered `*.docs.yaml` files.
+- Tags: each docs operation copies its table's tags, so a tag run refreshes the table and its docs. This reads Dataform internals; if a Dataform upgrade breaks it, compile fails with a message, and you can pass tags explicitly: `registerAll(require, [...], ["daily"])`.
+- `{{table}}` in `example_queries[].sql` is replaced with the documented table's fully qualified, backticked name (for example `` `my-project.marts.dim_customer` ``), resolved per environment. Write other tables out in full.
+- Quote dates if you can (`sunset: "2027-06-01"`). Dataform's YAML parser turns unquoted dates into timestamps; the package converts them back, but cannot catch an impossible date like `2027-02-30`, which becomes `2027-03-02`.
+
+`register(table, docs, tags?)` documents one table. `docs` is YAML text or a parsed object, so the earlier template-string form still works:
+
+```js
+require("dataform-docs").register("dim_customer", `
+schema_version: 1
+documentation: One row per customer.
+`);
+```
+
+## IDE validation
+
+`docs.schema.json` is a standard JSON Schema (draft-07). With the Red Hat YAML extension in VS Code, add to `.vscode/settings.json` in the Dataform repo:
+
+```json
+{
+  "yaml.schemas": {
+    "./node_modules/dataform-docs/docs.schema.json": "**/*.docs.yaml"
+  }
+}
+```
+
+That needs `npm install` run locally. Alternatively point at the tagged file on GitHub, for example `https://raw.githubusercontent.com/martinroddam/dataform-docs/v0.3.0/docs.schema.json` (needs the repo to be readable without auth).
+
+The Dataform web editor does not use the schema; there, errors show at compile.
+
+## Validation at compile
+
+`register()` checks every sidecar against the same `docs.schema.json`. Invalid YAML, unknown keys, missing required keys and bad values fail compile, in the Dataform UI and the CLI, with every problem listed:
+
+```
+dataform-docs: invalid docs for "dim_customer":
+  - exmaple_queries: unknown key (allowed: schema_version, documentation, ...)
+  - documentation: required
+  - deprecation.sunset: must be a date as YYYY-MM-DD
+```
+
+The validator in `validate.js` covers only the JSON Schema keywords `docs.schema.json` uses. If you add a keyword to the schema, add it there too.
+
+The parsed docs are also set as the docs operation's `description`, so CI checks can read them from `dataform compile --json` at `operations[].actionDescriptor.description`.
 
 ## Output
 
@@ -47,7 +104,7 @@ example_queries:
 | `project_id` | STRING | resolved project of the documented table |
 | `dataset_id` | STRING | resolved dataset (honours schema overrides and suffixes) |
 | `table_name` | STRING | resolved table name |
-| `docs_json` | STRING | the parsed YAML as JSON |
+| `docs_json` | STRING | the parsed YAML as JSON, with `{{table}}` resolved |
 | `updated_at` | TIMESTAMP | last upsert |
 
 Join to `INFORMATION_SCHEMA`:
@@ -63,7 +120,7 @@ join `my-project.region-eu.INFORMATION_SCHEMA.TABLES` t
 
 ## Notes
 
-- Dataform's compile sandbox cannot read files, so the YAML lives inside the `.docs.js` file as a template string.
+- Dataform's compile sandbox cannot read files, but it can `require` a `.yaml` file (it exposes the parsed content as `asJson`). That is why each folder needs a `_docs.js` listing its tables: the package cannot find the files by itself.
 - Each docs operation creates the schema and table if missing, so tag-only runs work on a fresh project.
 - The `meta` dataset name is fixed for now.
 - Rows for deleted tables are not removed.
