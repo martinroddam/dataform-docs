@@ -15,7 +15,7 @@ In your Dataform project's `package.json`:
 ```json
 "dependencies": {
   "@dataform/core": "3.1.5",
-  "dataform-docs": "https://github.com/martinroddam/dataform-docs/archive/refs/tags/v0.3.0.tar.gz"
+  "dataform-docs": "https://github.com/martinroddam/dataform-docs/archive/refs/tags/v0.3.1.tar.gz"
 }
 ```
 
@@ -46,12 +46,12 @@ example_queries:
 `_docs.js`, one per folder:
 
 ```js
-require("dataform-docs").registerAll(require, ["dim_customer", "dim_product"]);
+require("dataform-docs").registerAll("definitions/marts", ["dim_customer", "dim_product"]);
 ```
 
-- Each name is a Dataform action name and loads `./<name>.docs.yaml` from the same folder. Pass `require` as the first argument so the path resolves from that folder.
+- The first argument is the folder's path from the repo root. Each name is a Dataform action name and loads `<folder>/<name>.docs.yaml`. Paths from the repo root are how `@dataform/core` loads files named in `actions.yaml`; relative `./` paths work in the Dataform CLI but not in the Dataform web service. If you move the folder, update the path: compile fails until you do.
 - Adding a table: write its `.docs.yaml` and add its name to the folder's list. A listed name with no YAML file, or whose table does not exist, fails compile. A YAML file nobody lists is ignored, so a planned CI check flags unregistered `*.docs.yaml` files.
-- Tags: each docs operation copies its table's tags, so a tag run refreshes the table and its docs. This reads Dataform internals; if a Dataform upgrade breaks it, compile fails with a message, and you can pass tags explicitly: `registerAll(require, [...], ["daily"])`.
+- Tags: each docs operation copies its table's tags, so a tag run refreshes the table and its docs. This reads Dataform internals; if a Dataform upgrade breaks it, compile fails with a message, and you can pass tags explicitly: `registerAll("definitions/marts", [...], ["daily"])`.
 - `{{table}}` in `example_queries[].sql` is replaced with the documented table's fully qualified, backticked name (for example `` `my-project.marts.dim_customer` ``), resolved per environment. Write other tables out in full.
 - Quote dates if you can (`sunset: "2027-06-01"`). Dataform's YAML parser turns unquoted dates into timestamps; the package converts them back, but cannot catch an impossible date like `2027-02-30`, which becomes `2027-03-02`.
 
@@ -76,7 +76,7 @@ documentation: One row per customer.
 }
 ```
 
-That needs `npm install` run locally. Alternatively point at the tagged file on GitHub, for example `https://raw.githubusercontent.com/martinroddam/dataform-docs/v0.3.0/docs.schema.json` (needs the repo to be readable without auth).
+That needs `npm install` run locally. Alternatively point at the tagged file on GitHub, for example `https://raw.githubusercontent.com/martinroddam/dataform-docs/v0.3.1/docs.schema.json` (needs the repo to be readable without auth).
 
 The Dataform web editor does not use the schema; there, errors show at compile.
 
@@ -120,7 +120,7 @@ join `my-project.region-eu.INFORMATION_SCHEMA.TABLES` t
 
 ## Notes
 
-- Dataform's compile sandbox cannot read files, but it can `require` a `.yaml` file (it exposes the parsed content as `asJson`). That is why each folder needs a `_docs.js` listing its tables: the package cannot find the files by itself.
+- Dataform's compile sandbox cannot read files, but it can `require` a `.yaml` file by its path from the repo root (it exposes the parsed content as `asJson`). That is why each folder needs a `_docs.js` listing its tables: the package cannot find the files by itself.
 - Each docs operation creates the schema and table if missing, so tag-only runs work on a fresh project.
 - The `meta` dataset name is fixed for now.
 - Rows for deleted tables are not removed.

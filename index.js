@@ -8,7 +8,7 @@
  * Usual layout: a <table>.docs.yaml beside each <table>.sqlx, and one _docs.js
  * per folder:
  *
- *   require("dataform-docs").registerAll(require, ["dim_customer", "dim_product"]);
+ *   require("dataform-docs").registerAll("definitions/marts", ["dim_customer", "dim_product"]);
  *
  * In `example_queries[].sql`, `{{table}}` is replaced with the documented
  * table's fully qualified, backticked name (project.dataset.table).
@@ -136,28 +136,34 @@ function register(table, docs, tags) {
 }
 
 /**
- * Document several tables in one folder. Each name loads ./<name>.docs.yaml
- * relative to the calling file.
+ * Document several tables in one folder. Each name loads
+ * <folder>/<name>.docs.yaml.
  *
- * @param {Function} req      The calling file's `require`, so relative paths
- *                            resolve from that file's folder.
+ * The folder is a path from the repository root, such as "definitions/marts".
+ * Files are loaded the way @dataform/core loads files named in actions.yaml:
+ * by repo-root path. Relative "./" requires work in the Dataform CLI but not in
+ * the Dataform web service.
+ *
+ * @param {string} folder     Repo-root path of the folder holding the YAML files.
  * @param {string[]} names    Dataform action names of the documented tables.
  * @param {string[]} [tags]   Optional tags for every docs operation. Omit to
  *                            copy each table's own tags.
  */
-function registerAll(req, names, tags) {
-  if (typeof req !== "function") {
-    throw new Error('dataform-docs: registerAll needs the calling file\'s require: registerAll(require, ["table"])');
+function registerAll(folder, names, tags) {
+  if (typeof folder !== "string" || folder.trim() === "") {
+    throw new Error('dataform-docs: registerAll needs the folder path from the repo root: registerAll("definitions/marts", ["table"])');
   }
   if (!Array.isArray(names)) {
     throw new Error("dataform-docs: registerAll needs a list of table names");
   }
+  const dir = folder.trim().replace(/^\.\//, "").replace(/\/+$/, "");
   names.forEach((name) => {
+    const path = `${dir}/${name}.docs.yaml`;
     let docs;
     try {
-      docs = req(`./${name}.docs.yaml`).asJson;
+      docs = require(path).asJson;
     } catch (e) {
-      throw new Error(`dataform-docs: cannot load ./${name}.docs.yaml for "${name}": ${e.message}`);
+      throw new Error(`dataform-docs: cannot load ${path} for "${name}": ${e.message}`);
     }
     register(name, docs, tags);
   });

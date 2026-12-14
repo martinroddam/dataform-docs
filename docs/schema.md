@@ -66,7 +66,7 @@ Dataform `tags` are not applied to BigQuery. Use labels for anything that must b
 
 ## Sidecar schema
 
-Each table's sidecar is `<table>.docs.yaml` beside its `.sqlx`, registered by name in the folder's `_docs.js` (`registerAll(require, [...])`). The machine-readable version of this schema is [`docs.schema.json`](../docs.schema.json), which IDEs use as you type and `register()` uses at compile.
+Each table's sidecar is `<table>.docs.yaml` beside its `.sqlx`, registered by name in the folder's `_docs.js` (`registerAll("definitions/<folder>", [...])`). The machine-readable version of this schema is [`docs.schema.json`](../docs.schema.json), which IDEs use as you type and `register()` uses at compile.
 
 ```yaml
 schema_version: 1                      # required
